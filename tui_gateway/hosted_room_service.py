@@ -1056,15 +1056,18 @@ class HostedRoomService:
             return lock
 
     def stop_room(
-        self, room_id: str, *, cancel_id: str, require_acknowledged: bool = False) -> int:
+        self, room_id: str, *, cancel_id: str, member_id: str = "", require_acknowledged: bool = False,
+    ) -> int:
         """Stop the room's work; the count leaves out a deferred turn on another gateway that its
-        gateway has not confirmed stopped (``_stop_deferred_peer``): it stays deferred."""
+        gateway has not confirmed stopped (``_stop_deferred_peer``): it stays deferred.
+        ``member_id`` narrows the stop to one member's tasks; empty stops the whole room."""
         # Every accepted spelling of a room shares its lock and its cached approvals.
         room_id = hosted_rooms._room_id(room_id)
         with self._room_approval_stop_lock(room_id):
-            return self._stop_room(room_id, cancel_id=cancel_id, require_acknowledged=require_acknowledged)
+            return self._stop_room(room_id, cancel_id=cancel_id, member_id=member_id,
+                                   require_acknowledged=require_acknowledged)
 
-    def _stop_room(self, room_id: str, *, cancel_id: str, require_acknowledged: bool) -> int:
+    def _stop_room(self, room_id: str, *, cancel_id: str, member_id: str, require_acknowledged: bool) -> int:
         gateway_id, epoch = self._owned_authority(room_id)
         fence = hosted_rooms.request_room_stop(
             self.store, placement=self.placement, room_id=room_id, cancel_id=cancel_id, expected_gateway_id=gateway_id,
@@ -1074,6 +1077,8 @@ class HostedRoomService:
             tasks = {
                 (task["identity"].room_id, task["identity"].task_id): task
                 for task in self._list_tasks(room_id, _STOPPABLE_STATUSES)
+                # A per-member stop leaves every other member's work untouched.
+                if not member_id or task_member_id(task) == member_id
                 # A replay retains its original fence; work admitted afterward belongs to the
                 # next message. Disband must drain all work before deleting the room.
                 if require_acknowledged or int(task["payload"]["source_event_seq"]) < int(fence["seq"])}

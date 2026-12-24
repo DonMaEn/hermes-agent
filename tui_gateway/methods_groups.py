@@ -580,9 +580,11 @@ def _(rid, params: dict, service) -> dict:
 
 @_room_method("groups.stop", code=5116, service_code=4115)
 def _(rid, params: dict, service) -> dict:
-    """Durably cancel queued or running work for one hosted room."""
+    """Durably cancel queued or running work for one hosted room; ``member_id``
+    narrows the stop to a single member's tasks."""
     count = service.stop_room(
-        str(params.get("room_id") or ""), cancel_id=str(params.get("cancel_id") or uuid.uuid4().hex))
+        str(params.get("room_id") or ""), cancel_id=str(params.get("cancel_id") or uuid.uuid4().hex),
+        member_id=str(params.get("member_id") or ""))
     return _ok(rid, {"cancelled": count})
 
 
