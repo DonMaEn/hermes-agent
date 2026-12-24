@@ -71,16 +71,25 @@ async def dispatch_group_control(connection, method, params):
         raise AuthorityRefusal('permission_denied')
     if actor.profile_id != authority.profile_id:
         raise AuthorityRefusal('profile_mismatch')
-    if method not in _FIELDS or not isinstance(params, dict) or set(params) - (_FIELDS[method] | {'profile'}):
-        raise AuthorityRefusal('invalid_params')
+    if method not in _FIELDS:
+        raise AuthorityRefusal('invalid_params', field='method', detail=f'unknown method: {method}')
+    if not isinstance(params, dict):
+        raise AuthorityRefusal('invalid_params', field='params', detail='params must be an object')
+    extra = set(params) - (_FIELDS[method] | {'profile'})
+    if extra:
+        raise AuthorityRefusal(
+            'invalid_params',
+            field='params',
+            detail='unknown keys: ' + ', '.join(sorted(map(str, extra))),
+        )
+    from hermes_cli.profiles import profile_matches_home
+    profile = params.get('profile')
+    if profile is not None and not isinstance(profile, str):
+        raise AuthorityRefusal('invalid_params', field='profile', detail='profile must be a string')
     from persistence_assembly import profile_scope
     home = Path(authority.profile_id)
     if _store(authority).scope != await asyncio.to_thread(profile_scope, home=home):
         raise AuthorityRefusal('profile_mismatch')
-    from hermes_cli.profiles import profile_matches_home
-    profile = params.get('profile')
-    if profile is not None and not isinstance(profile, str):
-        raise AuthorityRefusal('invalid_params')
     if profile and not profile_matches_home(profile, home):
         raise AuthorityRefusal('profile_mismatch')
     supplied = {key: value for key, value in params.items() if key != 'profile'}
