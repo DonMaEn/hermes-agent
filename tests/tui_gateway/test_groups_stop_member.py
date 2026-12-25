@@ -72,3 +72,9 @@ def test_group_wide_stop_cancels_every_member(tmp_path: Path) -> None:
     cancelled = service.stop_room(ROOM_ID, cancel_id="stop-all")
     assert cancelled == 2
     assert _queued(service) == []
+
+def test_member_session_roundtrip():
+    from tui_gateway.hosted_room_member_activity import member_session, record_member_session
+    record_member_session("r1", "m1", "s1")
+    assert member_session("r1", "m1") == "s1"
+    assert member_session("r1", "m2") is None

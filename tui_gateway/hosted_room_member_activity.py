@@ -34,6 +34,21 @@ _PROGRESS_LIMIT = 512
 _progress: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
 _progress_lock = threading.Lock()
 
+# member -> canonical room session id, recorded when a member turn submits so inspection
+# clients can reuse the 1:1 trace plumbing (session.events.since) per member.
+_member_sessions: dict[tuple[str, str], str] = {}
+_member_sessions_lock = threading.Lock()
+
+
+def record_member_session(room_id: str, member_id: str, session_id: str) -> None:
+    with _member_sessions_lock:
+        _member_sessions[(room_id, member_id)] = session_id
+
+
+def member_session(room_id: str, member_id: str) -> str | None:
+    with _member_sessions_lock:
+        return _member_sessions.get((room_id, member_id))
+
 
 def _generation(value: Any) -> int | None:
     return value if type(value) is int else None

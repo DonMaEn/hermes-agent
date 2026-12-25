@@ -19,6 +19,7 @@ GROUP_METHODS = {
     'groups.list_all': 'session:read',
     'groups.state': 'session:read',
     'groups.log': 'session:read',
+    'groups.member_session': 'session:read',
     'groups.create': 'session:control',
     'groups.rename': 'session:control',
     'groups.members.update': 'session:control',

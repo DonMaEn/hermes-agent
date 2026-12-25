@@ -21,6 +21,7 @@ method = _registry.method
 #: Wire order of ``groups.capabilities.methods``; every one runs on the RPC pool.
 _METHODS = (
     "groups.capabilities", "groups.list", "groups.list_all", "groups.create", "groups.state", "groups.send",
+    "groups.member_session",
     "groups.rename", "groups.members.update", "groups.context", "groups.log", "groups.disband", "groups.replicate", "groups.replica_state",
     "groups.promote", "groups.demote", "groups.stop", "groups.continue", "groups.retry", "groups.approve",
     "groups.peer.invite", "groups.peer.revoke", "groups.peer.register", "groups.attachment.upload",
@@ -453,6 +454,19 @@ def _shared_room_page(params: dict, store) -> dict:
 def _(rid, params: dict, store, _page=_shared_room_page) -> dict:
     """List rooms hosted by this gateway."""
     return _ok(rid, _page(params, store))
+
+
+@method("groups.member_session")
+def _(rid, params: dict) -> dict:
+    """Canonical room session id for one member, so inspection clients can reuse the
+    1:1 trace plumbing (session.events.since) for per-member traces."""
+    room_id = str(params.get("room_id") or "")
+    member_id = str(params.get("member_id") or "")
+    from tui_gateway.hosted_room_member_activity import member_session
+    session_id = member_session(room_id, member_id)
+    if not session_id:
+        return _err(rid, -32002, f"no session for member {member_id!r} in room {room_id!r}")
+    return _ok(rid, {"session_id": session_id})
 
 
 @_room_method("groups.list_all", code=5110, store=True)
