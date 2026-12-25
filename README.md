@@ -274,3 +274,16 @@ MIT — see [LICENSE](LICENSE).
 **Forks & third-party credentials:** Open-source forks and redistributions of Hermes Agent need their own Google Cloud OAuth client and must not reuse Nous Research's Client ID. A fork's own client will not get Connect with Gemini access unless Google approves it.
 
 Built by [Nous Research](https://nousresearch.com).
+## Hosted bot groups (RPC)
+
+Group rooms run their members as hosted sessions on the gateway. The `groups.*` RPC surface
+(`/api/ws`, permissioned via `gateway/session_group_controls.py`):
+
+- `groups.create` / `groups.list` / `groups.delete` — room lifecycle.
+- `groups.send` — post a turn into a room (`room_id`, `text`, optional `member_id` for a directed turn).
+- `groups.stop` — stop the room's turn; `member_id` (string or null) stops a single member's session, null stops the whole room.
+- `groups.member_session` — resolve a member's canonical room session (`room_id`, `member_id`) so clients can stream its trace with the existing `session.events.since` plumbing (tool-use and thought frames included); there is no parallel trace system.
+
+The web dashboard's Groups page and the Android app's hosted-rooms screen both expose per-member
+Inspect, which opens that session's live trace; closing the panel (or tapping the inspected member
+again on mobile) stops the poll.
