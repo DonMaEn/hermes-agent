@@ -142,3 +142,79 @@ it("renders rooms and fires per-member stop", async () => {
     container.remove();
   });
 });
+
+it("inspect opens a per-member trace via member_session + session.events.since", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  let root: Root | undefined;
+  act(() => {
+    root = createRoot(container);
+    root.render(<GroupsPage />);
+  });
+  await act(async () => {
+    await tick();
+  });
+  const ws = MockWebSocket.instances[0];
+  act(() => ws.open());
+  await act(async () => {
+    await tick();
+  });
+  const listReq = JSON.parse(ws.sent[0]);
+  act(() =>
+    ws.message({
+      id: listReq.id,
+      result: {
+        rooms: [
+          {
+            room_id: "room-1",
+            name: "Bot work group",
+            members: [{ handle: "coder", member_id: "coder" }],
+          },
+        ],
+      },
+    }),
+  );
+  await act(async () => {
+    await tick();
+  });
+
+  const inspectBtn = container.querySelector('[data-testid="inspect-coder"]') as HTMLButtonElement;
+  act(() => inspectBtn.click());
+  await act(async () => {
+    await tick();
+  });
+  const sessionReq = JSON.parse(ws.sent[1]);
+  expect(sessionReq.method).toBe("groups.member_session");
+  expect(sessionReq.params).toEqual({ room_id: "room-1", member_id: "coder" });
+  act(() => ws.message({ id: sessionReq.id, result: { session_id: "sess-1" } }));
+  await act(async () => {
+    await tick();
+  });
+
+  const eventsReq = JSON.parse(ws.sent[2]);
+  expect(eventsReq.method).toBe("session.events.since");
+  expect(eventsReq.params).toEqual({ session_id: "sess-1", last_seen: 0 });
+  act(() =>
+    ws.message({
+      id: eventsReq.id,
+      result: {
+        events: [{ type: "tool.started", name: "terminal" }],
+        latest_seq: 7,
+        truncated: false,
+        count: 1,
+        epoch: 1,
+      },
+    }),
+  );
+  await act(async () => {
+    await tick();
+  });
+  expect(container.querySelector('[data-testid="member-trace"]')).toBeTruthy();
+  expect(container.textContent).toContain("tool.started");
+
+  act(() => {
+    root?.unmount();
+    container.remove();
+  });
+});

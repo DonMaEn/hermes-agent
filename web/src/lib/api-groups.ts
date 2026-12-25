@@ -136,3 +136,35 @@ export function groupsList(
   if (profile) params.profile = profile;
   return client.call("groups.list", params) as Promise<GroupsListResult>;
 }
+
+export interface MemberSessionResult { session_id: string }
+
+export interface SessionEventFrame { type?: string; [key: string]: unknown }
+
+export interface SessionEventsSinceResult {
+  events: SessionEventFrame[];
+  latest_seq: number;
+  truncated: boolean;
+  count: number;
+  epoch: number;
+}
+
+/** groups.member_session — the member's canonical room session id, for trace reuse. */
+export function memberSession(
+  client: GroupsRpcClient,
+  roomId: string,
+  memberId: string,
+): Promise<MemberSessionResult> {
+  return client.call("groups.member_session", { room_id: roomId, member_id: memberId }) as
+    Promise<MemberSessionResult>;
+}
+
+/** session.events.since — the 1:1 trace plumbing, reused per member for inspection. */
+export function sessionEventsSince(
+  client: GroupsRpcClient,
+  sessionId: string,
+  lastSeen: number,
+): Promise<SessionEventsSinceResult> {
+  return client.call("session.events.since", { session_id: sessionId, last_seen: lastSeen }) as
+    Promise<SessionEventsSinceResult>;
+}

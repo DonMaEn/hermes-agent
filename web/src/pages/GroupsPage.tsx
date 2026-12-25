@@ -9,7 +9,10 @@ import {
   groupsList,
   groupsRetry,
   groupsStop,
+  memberSession,
+  sessionEventsSince,
   type GroupsRoom,
+  type SessionEventFrame,
 } from "@/lib/api-groups";
 
 type Status =
@@ -17,12 +20,67 @@ type Status =
   | { kind: "ready" }
   | { kind: "error"; message: string };
 
+interface Inspect {
+  roomId: string;
+  memberId: string;
+  label: string;
+  sessionId: string;
+  lastSeen: number;
+  frames: SessionEventFrame[];
+  error: string | null;
+}
+
 export default function GroupsPage() {
   const clientRef = useRef<GroupsRpcClient | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "connecting" });
   const [rooms, setRooms] = useState<GroupsRoom[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [inspect, setInspect] = useState<Inspect | null>(null);
+  const lastSeenRef = useRef(0);
+  const inspectSessionId = inspect?.sessionId;
+
+  const openInspect = async (roomId: string, memberId: string, label: string) => {
+    const client = clientRef.current;
+    if (!client) return;
+    try {
+      const res = await memberSession(client, roomId, memberId);
+      lastSeenRef.current = 0;
+      setInspect({
+        roomId, memberId, label, sessionId: res.session_id, lastSeen: 0, frames: [], error: null,
+      });
+    } catch (err) {
+      setFeedback(`inspect ${label}: ${String(err)}`);
+    }
+  };
+
+  useEffect(() => {
+    if (!inspectSessionId) return;
+    const client = clientRef.current;
+    if (!client) return;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const res = await sessionEventsSince(client, inspectSessionId, lastSeenRef.current);
+        if (stopped) return;
+        lastSeenRef.current = res.latest_seq;
+        setInspect((cur) => cur && cur.sessionId === inspectSessionId ? {
+          ...cur,
+          frames: [...cur.frames, ...res.events],
+          lastSeen: res.latest_seq,
+          error: null,
+        } : cur);
+      } catch (err) {
+        if (!stopped) setInspect((cur) => cur ? { ...cur, error: String(err) } : cur);
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 1500);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [inspectSessionId]);
 
   const refresh = useCallback(async () => {
     const client = clientRef.current;
@@ -107,6 +165,13 @@ export default function GroupsPage() {
                       >
                         Stop
                       </button>
+                      <button
+                        className="px-2 py-0.5 border rounded text-sm"
+                        data-testid={`inspect-${mid}`}
+                        onClick={() => void openInspect(rid, mid, String(m.handle ?? mid))}
+                      >
+                        Inspect
+                      </button>
                     </li>
                   );
                 })}
@@ -137,6 +202,35 @@ export default function GroupsPage() {
       </ul>
       {status.kind === "ready" && rooms.length === 0 && (
         <p className="text-gray-400">No hosted rooms.</p>
+      )}
+      {inspect && (
+        <div
+          className="border rounded p-3"
+          data-testid="member-trace"
+        >
+          <div className="flex items-center gap-2">
+            <span className="font-medium">Trace: {inspect.label}</span>
+            <button
+              className="px-2 py-0.5 border rounded text-sm"
+              onClick={() => setInspect(null)}
+            >
+              Close
+            </button>
+          </div>
+          {inspect.error && (
+            <p className="text-red-400" role="alert">{inspect.error}</p>
+          )}
+          <ul className="mt-2 space-y-1 text-sm" data-testid="member-trace-frames">
+            {inspect.frames.map((frame, i) => (
+              <li key={i}>
+                <span className="font-mono">{String(frame.type ?? "event")}</span>{" "}
+                <span className="text-gray-400">
+                  {JSON.stringify(frame).slice(0, 160)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );
