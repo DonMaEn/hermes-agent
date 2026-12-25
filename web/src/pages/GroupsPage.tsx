@@ -60,6 +60,7 @@ export default function GroupsPage() {
     if (!client) return;
     let stopped = false;
     const poll = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const res = await sessionEventsSince(client, inspectSessionId, lastSeenRef.current);
         if (stopped) return;
@@ -76,9 +77,14 @@ export default function GroupsPage() {
     };
     void poll();
     const timer = setInterval(() => void poll(), 1500);
+    const onVisibility = () => {
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopped = true;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [inspectSessionId]);
 
