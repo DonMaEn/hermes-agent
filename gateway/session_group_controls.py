@@ -43,6 +43,7 @@ _FIELDS = {
     'groups.list_all': {'limit', 'offset', 'include_disbanded'},
     'groups.state': {'room_id', 'include_disbanded'},
     'groups.log': {'room_id', 'since_seq', 'limit', 'include_disbanded'},
+    'groups.member_session': {'room_id', 'member_id'},
     'groups.create': {'room_id', 'name', 'members'},
     'groups.rename': {'room_id', 'event_id', 'name'},
     'groups.members.update': {'room_id', 'event_id', 'expected_revision', 'members'},
@@ -338,11 +339,27 @@ def _group(authority, actor, method, params, *, host_scope=False):
         return groups_state_result(
             store, rooms.room_state(store, placement='profile', **params), service, placement='profile')
 
+    def member_session():
+        from gateway.session_api import hosted_member_session
+        from hermes_cli.install_identity import get_install_id
+        st = rooms.room_state(store, placement='profile', room_id=params['room_id'])
+        room = st.get('room') or st
+        members = room.get('members') or []
+        profile = next((m.get('profile') for m in members
+                        if isinstance(m, dict) and m.get('member_id') == params['member_id']), None)
+        if profile is None:
+            raise AuthorityRefusal('invalid_params', field='member_id',
+                                   detail='no such member in room')
+        _gen, session_id = hosted_member_session(
+            store, [get_install_id() or '', params['room_id'], params['member_id'], profile])
+        return {'session_id': session_id}
+
     handlers = {
         'groups.capabilities': capabilities,
         'groups.list': listing,
         'groups.create': create,
         'groups.state': state,
+        'groups.member_session': member_session,
         'groups.log': lambda: rooms.read_events(store, placement='profile', **params),
         'groups.rename': lambda: {'room': rooms.rename_room(store, placement='profile', **params)},
         'groups.context': lambda: set_room_context(store, placement='profile', **params),

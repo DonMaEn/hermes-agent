@@ -368,6 +368,18 @@ method("groups.log", params=GroupsLogParams, result=GroupsLogResult,
        doc="A monotonic room-log delta after since_seq, bounded by count and page bytes.")
 
 
+class GroupsMemberSessionParams(RoomParams):
+    member_id: str
+
+
+class GroupsMemberSessionResult(Result):
+    session_id: str
+
+
+method("groups.member_session", params=GroupsMemberSessionParams, result=GroupsMemberSessionResult,
+       doc="Resolve a hosted room member's canonical hidden session id for live-trace reuse.")
+
+
 # ── groups.disband / stop / approve / retry ───────────────────────────────────────────────────
 
 
