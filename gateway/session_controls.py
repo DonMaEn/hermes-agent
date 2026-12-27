@@ -1072,7 +1072,29 @@ class AuthorityConnection:
         # A live viewer holds the session's live id; a physical segment id is a stored-read
         # selector (transcript/history/info/export/save/context_breakdown), never a connection.
         # No local owner mapping here: the subscription/replay state is keyed by the live id.
-        self.authority.authorize(self.actor, ref, 'session:read')
+        try:
+            self.authority.authorize(self.actor, ref, 'session:read')
+        except AuthorityRefusal as exc:
+            if exc.reason != 'not_found':
+                raise
+            # A hosted member's session lives on the member profile's authority, unknown to this
+            # one; its trace stream is the per-member trace the room's Inspect panel reads.
+            from tui_gateway.hosted_room_member_activity import member_profile
+            from gateway.session_authorities import authority_for_profile_id
+            profile = member_profile(ref.session_id)
+            if profile is None:
+                raise
+            member_authority = authority_for_profile_id(self.authority.runner, profile)
+            if member_authority is None or ref.session_id not in member_authority.sessions:
+                raise
+            sequence = params.get('last_sequence', params.get('last_seen', 0))
+            epoch = params.get('replay_epoch')
+            if type(sequence) is not int or sequence < 0 or (epoch is not None and not isinstance(epoch, str)):
+                raise AuthorityRefusal('invalid_params')
+            from gateway.session_server_requests import open_requests
+            stream = member_authority.sessions[ref.session_id].event_stream
+            replay = stream.since(epoch, sequence)
+            return {**replay, 'open_requests': open_requests(stream, ref.session_id)}
         sequence = params.get('last_sequence', params.get('last_seen', 0))
         epoch = params.get('replay_epoch')
         if type(sequence) is not int or sequence < 0 or (epoch is not None and not isinstance(epoch, str)):

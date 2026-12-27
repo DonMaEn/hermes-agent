@@ -976,7 +976,7 @@ class HostedRoomRuntime:
                 # exception at that boundary is ambiguous, never a proven failure.
                 submit_attempted = True
                 from tui_gateway.hosted_room_member_activity import record_member_session
-                record_member_session(binding.room_id, _member_id(task), session_id)
+                record_member_session(binding.room_id, _member_id(task), session_id, profile)
                 deadline_monotonic = time.monotonic() + self.turn_timeout_seconds
                 transport.submit(
                     **_session_kw(profile, session_id), prompt=task["payload"]["prompt"],

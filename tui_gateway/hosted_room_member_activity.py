@@ -37,17 +37,27 @@ _progress_lock = threading.Lock()
 # member -> canonical room session id, recorded when a member turn submits so inspection
 # clients can reuse the 1:1 trace plumbing (session.events.since) per member.
 _member_sessions: dict[tuple[str, str], str] = {}
+_member_session_profiles: dict[str, str] = {}
 _member_sessions_lock = threading.Lock()
 
 
-def record_member_session(room_id: str, member_id: str, session_id: str) -> None:
+def record_member_session(room_id: str, member_id: str, session_id: str, profile: str = "") -> None:
     with _member_sessions_lock:
         _member_sessions[(room_id, member_id)] = session_id
+        if profile:
+            _member_session_profiles[session_id] = profile
 
 
 def member_session(room_id: str, member_id: str) -> str | None:
     with _member_sessions_lock:
         return _member_sessions.get((room_id, member_id))
+
+
+def member_profile(session_id: str) -> str | None:
+    """The member profile a recorded member session runs on, so a trace read can follow it
+    to the authority that owns the session's event stream."""
+    with _member_sessions_lock:
+        return _member_session_profiles.get(session_id)
 
 
 def _generation(value: Any) -> int | None:
