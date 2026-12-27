@@ -1080,21 +1080,30 @@ class AuthorityConnection:
             # A hosted member's session lives on the member profile's authority, unknown to this
             # one; its trace stream is the per-member trace the room's Inspect panel reads.
             from tui_gateway.hosted_room_member_activity import member_profile
-            from gateway.session_authorities import authority_for_profile_id
+            from gateway.session_authorities import authority_for_home
             profile = member_profile(ref.session_id)
             if profile is None:
                 raise
-            member_authority = authority_for_profile_id(self.authority.runner, profile)
+            service = getattr(self.authority, 'hosted_room_service', None)
+            home = (service.profile_homes().get(profile) if service else None) or str(
+                Path(self.authority.profile_id) / 'profiles' / profile)
+            member_authority = authority_for_home(self.authority.runner, home)
             if member_authority is None or ref.session_id not in member_authority.sessions:
                 raise
             sequence = params.get('last_sequence', params.get('last_seen', 0))
             epoch = params.get('replay_epoch')
             if type(sequence) is not int or sequence < 0 or (epoch is not None and not isinstance(epoch, str)):
                 raise AuthorityRefusal('invalid_params')
-            from gateway.session_server_requests import open_requests
+            # The member turn's frames were stamped into the replay ring under the member
+            # session's stream key as they ran; serve them from there. The epoch check inside
+            # ``SessionEvents.since`` would force a snapshot for a viewer that never saw this
+            # session's epoch, so read the ring directly.
+            from tui_gateway import event_replay as er
             stream = member_authority.sessions[ref.session_id].event_stream
-            replay = stream.since(epoch, sequence)
-            return {**replay, 'open_requests': open_requests(stream, ref.session_id)}
+            frames = er.events_since(stream._key, sequence)
+            return {"events": frames, "latest_seq": er.latest_seq(stream._key),
+                    "truncated": er.is_truncated(stream._key, sequence),
+                    "count": len(frames), "epoch": stream._key, "open_requests": []}
         sequence = params.get('last_sequence', params.get('last_seen', 0))
         epoch = params.get('replay_epoch')
         if type(sequence) is not int or sequence < 0 or (epoch is not None and not isinstance(epoch, str)):
