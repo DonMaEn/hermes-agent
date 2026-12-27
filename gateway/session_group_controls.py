@@ -340,6 +340,13 @@ def _group(authority, actor, method, params, *, host_scope=False):
             store, rooms.room_state(store, placement='profile', **params), service, placement='profile')
 
     def member_session():
+        # The session a member turn actually ran on carries the stamped trace frames
+        # (session.events.since reads the per-session replay ring), so the recorded id wins;
+        # the generation derivation is the fallback for a room whose turn has not run yet.
+        from tui_gateway.hosted_room_member_activity import member_session as recorded
+        recorded_id = recorded(params['room_id'], params['member_id'])
+        if recorded_id:
+            return {'session_id': recorded_id}
         from gateway.session_api import hosted_member_session
         from hermes_cli.install_identity import get_install_id
         st = rooms.room_state(store, placement='profile', room_id=params['room_id'])
