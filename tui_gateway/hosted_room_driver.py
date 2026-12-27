@@ -591,7 +591,9 @@ class HostedRoomRuntime:
         if transport is None or (peer_only and transport is self.rpc):
             return transport, None, None
         profile = task["payload"]["target_profile"]
-        return transport, profile, self._resume_exact(transport, binding.room_id, profile)
+        # Option B: probes, stops and deadline interrupts all head the member's own session,
+        # the same one the turn submitted on.
+        return transport, profile, self._member_turn_session(binding, task, profile)
 
     @staticmethod
     def _terminal_from_history(
@@ -962,10 +964,12 @@ class HostedRoomRuntime:
                     attempt.lease, lambda lease: self._renew_lease_if_needed(lease, force=True),
                     interval=self.lease_ttl_seconds / 3) as keeper, self.turn_lock(profile):
                 keeper.renew_now()
-                session = self._resolve_or_create(transport, profile, binding.room_id)
+                # Option B: the turn runs on the member's own session (room_session_id of
+                # [install, room, member, profile]), not the room's title-wide canonical one.
+                session_id = self._member_turn_session(binding, task, profile)
                 # A submit should fail before admission or return after it; an unexpected
                 # exception at that boundary is ambiguous, never a proven failure.
-                submit_attempted, session_id = True, _session_id(session)
+                submit_attempted = True
                 from tui_gateway.hosted_room_member_activity import record_member_session
                 record_member_session(binding.room_id, _member_id(task), session_id)
                 deadline_monotonic = time.monotonic() + self.turn_timeout_seconds
@@ -1378,6 +1382,22 @@ class HostedRoomRuntime:
         if self.rpc is None:
             raise RuntimeError("hosted room transport is unavailable")
         return self.rpc
+
+    def _member_turn_session(
+        self, binding: HostedRoomBinding, task: Mapping[str, Any], profile: str
+    ) -> str:
+        """The per-member session a turn runs on (option B): ``room_session_id`` of
+        ``[install, room, member, profile]``, bound as a hidden ``bot_room`` row so the
+        ``member_session`` id is a real sessions row and ``session.events.since`` reads it.
+        A deleted member session stays retired, so ``hosted_member_session`` moves the room's
+        next task to its next generation."""
+        from gateway.session_api import hosted_member_session
+        from hermes_cli.install_identity import get_install_id
+        identity = [get_install_id() or '', binding.room_id, _member_id(task), profile]
+        session_id = hosted_member_session(self.store, identity)[1]
+        self.store.hosted_rooms.ensure_room_member_session(
+            session_id=session_id, title=room_session_title(binding.room_id))
+        return session_id
 
     def _resolve_or_create(
         self, transport: InternalSessionRPC, profile: str, room_id: str, *, create: bool = True

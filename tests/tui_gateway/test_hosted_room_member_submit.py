@@ -92,3 +92,55 @@ def test_driver_submit_settles_through_the_real_in_process_rpc(db: Path, store):
     submits = [params for method, params in calls if method == "prompt.submit"]
     assert [params["_hosted_task"]["member_id"] for params in submits] == ["member-ops"]
     assert state.get_task(store, identity, placement="profile")["result"]["text"] == "Finished once."
+
+
+def test_driver_submit_runs_on_the_member_session_option_b(db: Path, store):
+    """Option B: the turn submits on the member's own ``room_session_id`` (a real sessions
+    row), not the room's title-wide canonical session, so ``member_session``/``events.since``
+    read the member's trace."""
+    from gateway.session_api import hosted_member_session, room_session_id
+    from tests.tui_gateway.test_hosted_room_server_rpc import _server
+    from tui_gateway.hosted_room_server_rpc import HostedRoomServerRPC
+
+    server, calls = _server()
+
+    def prompt_submit(rid, params):
+        calls.append(("prompt.submit", params))
+        hosted = params["_hosted_task"]
+        threading.Timer(0.05, params["_hosted_terminal_callback"], args=[{
+            "status": "settled", "settlement_id": "reply-1", "message_id": "reply-1",
+            "text": "Finished once.", "task_id": hosted["task_id"],
+            "execution_generation": hosted["execution_generation"],
+        }]).start()
+        return {"id": rid, "result": {"status": "streaming"}}
+
+    server._methods["prompt.submit"] = prompt_submit
+    identity = _identity()
+    state.admit_task(
+        store,
+        identity, placement="profile",
+        payload={
+            "target_profile": PROFILE,
+            "target_member_id": "member-ops",
+            "prompt": "Inspect the release candidate.",
+            "source_event_seq": 1,
+        },
+        clock=time.time,
+    )
+    runtime = _runtime(store, HostedRoomServerRPC(server))
+
+    runtime.start()
+    try:
+        _wait_for(lambda: state.get_task(store, identity, placement="profile")["status"] == "settled")
+    finally:
+        assert runtime.stop(timeout=5.0)
+
+    submits = [params for method, params in calls if method == "prompt.submit"]
+    assert len(submits) == 1
+    from hermes_cli.install_identity import get_install_id
+    member_identity = [get_install_id() or '', ROOM_ID, "member-ops", PROFILE]
+    expected = room_session_id(member_identity)
+    assert submits[0]["session_id"] == expected
+    # The member session is a real sessions row, so member_session/events.since can read it.
+    assert store.sessions.get(expected) is not None
+    assert hosted_member_session(store, member_identity)[1] == expected

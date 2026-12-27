@@ -177,6 +177,15 @@ class FakeSessionRPC:
         self.calls.append(("resume", params))
         return {"session_id": session_id}
 
+    def _ensure_state(self, session_id: str) -> None:
+        """Option B submits on the member's own ``room_…`` session id without a prior
+        create/resume, so the fake must auto-vivify that session's state."""
+        with self._lock:
+            self.states.setdefault(session_id, {
+                "active": False, "task_id": None, "execution_generation": None,
+                "history": [], "on_terminal": None, "pending_approval": None,
+            })
+
     def submit(
         self,
         *,
@@ -200,6 +209,7 @@ class FakeSessionRPC:
             "on_terminal": on_terminal,
         }
         self.calls.append(("submit", params))
+        self._ensure_state(session_id)
         with self._lock:
             self.states[session_id]["active"] = True
             self.states[session_id]["task_id"] = task.task_id
@@ -397,6 +407,14 @@ def _identity(task_id: str = "task-1") -> HostedTaskIdentity:
     )
 
 
+def _member_sid(room_id: str = ROOM_ID, profile: str = PROFILE, member: str | None = None) -> str:
+    """The option-B member session id the driver submits on for *member* (defaults to the
+    task's member, which `_admit` leaves as the profile)."""
+    from gateway.session_api import room_session_id
+    from hermes_cli.install_identity import get_install_id
+    return room_session_id([get_install_id() or '', room_id, member or profile, profile])
+
+
 def _admit(
     store,
     identity: HostedTaskIdentity,
@@ -468,18 +486,14 @@ def test_queued_task_routes_profile_and_credentials_without_overrides(db: Path, 
     _wait_for(lambda: state.get_task(store, identity, placement="profile")["status"] == "settled")
     assert runtime.stop(timeout=5.0)
 
-    create = next(params for method, params in rpc.calls if method == "create")
     submit = next(params for method, params in rpc.calls if method == "submit")
-    assert create == {
-        "profile": PROFILE,
-        "title": f"Group: {ROOM_ID}",
-        "source": ROOM_SESSION_SOURCE,
-    }
     assert submit["profile"] == PROFILE
     assert submit["source"] == ROOM_SESSION_SOURCE
     assert submit["prompt"] == "Use the configured profile credentials."
-    assert "model" not in create | submit
-    assert "provider" not in create | submit
+    # Option B: the turn submits on the member's own session, not a title-wide canonical one.
+    assert submit["session_id"] == _member_sid()
+    assert "model" not in submit
+    assert "provider" not in submit
     assert state.get_task(store, identity, placement="profile")["result"]["text"] == "Finished once."
 
 
@@ -716,7 +730,7 @@ def test_existing_canonical_session_is_resumed_not_duplicated(db: Path, store):
     identity = _identity()
     _admit(store, identity)
     rpc = FakeSessionRPC()
-    session_id = rpc.add_session()
+    rpc.add_session()
     runtime = _runtime(store, rpc)
 
     runtime.start()
@@ -724,12 +738,10 @@ def test_existing_canonical_session_is_resumed_not_duplicated(db: Path, store):
     assert runtime.stop(timeout=5.0)
 
     assert not [call for call in rpc.calls if call[0] == "create"]
-    resume = next(params for method, params in rpc.calls if method == "resume")
-    assert resume == {
-        "profile": PROFILE,
-        "session_id": session_id,
-        "source": ROOM_SESSION_SOURCE,
-    }
+    # Option B: no title-wide canonical resume; the turn submits on the member's own session.
+    assert not [call for call in rpc.calls if call[0] == "resume"]
+    submit = next(params for method, params in rpc.calls if method == "submit")
+    assert submit["session_id"] == _member_sid()
 
 
 def test_local_crash_recovery_keeps_ambiguous_history_explicit_without_resume(
@@ -1510,8 +1522,12 @@ def test_provisional_stopping_response_does_not_acknowledge_cancellation(db: Pat
         expected_cancel_generation=0,
         clock=time.time,
     )
-    session_id = rpc.add_session(active=True, task_id=identity.task_id)
-    rpc.states[session_id]["execution_generation"] = attempt.execution_generation
+    # Option B: the stop heads the member's own session, so seed its state there.
+    sid = _member_sid()
+    rpc._ensure_state(sid)
+    rpc.states[sid]["active"] = True
+    rpc.states[sid]["task_id"] = identity.task_id
+    rpc.states[sid]["execution_generation"] = attempt.execution_generation
     terminal = False
 
     def peer_interrupt(**_kwargs):
@@ -1668,20 +1684,21 @@ def test_restart_harvests_completion_before_retrying_durable_stop(db: Path, stor
         clock=clock,
     )
     rpc = FakeSessionRPC(auto_complete=False)
-    rpc.add_session(
-        active=False,
-        task_id=identity.task_id,
-        history=[
-            {
-                "role": "assistant",
-                "task_id": identity.task_id,
-                "execution_generation": attempt.execution_generation,
-                "status": "settled",
-                "message_id": "reply-after-stop",
-                "content": "Finished before Stop reached the session.",
-            }
-        ],
-    )
+    # Option B: recovery harvests the member's own session, so seed its history there.
+    sid = _member_sid()
+    rpc._ensure_state(sid)
+    rpc.states[sid]["active"] = False
+    rpc.states[sid]["task_id"] = identity.task_id
+    rpc.states[sid]["history"] = [
+        {
+            "role": "assistant",
+            "task_id": identity.task_id,
+            "execution_generation": attempt.execution_generation,
+            "status": "settled",
+            "message_id": "reply-after-stop",
+            "content": "Finished before Stop reached the session.",
+        }
+    ]
     now[0] = 102.0
     runtime = _runtime(
         store,
@@ -1732,6 +1749,11 @@ def test_restart_acknowledges_inactive_local_stop_without_memory_marker(db: Path
         clock=clock,
     )
     rpc = FakeSessionRPC(auto_complete=False)
+    # Option B: the inactive local stop heads the member's own session.
+    sid = _member_sid()
+    rpc._ensure_state(sid)
+    rpc.states[sid]["active"] = False
+    rpc.states[sid]["task_id"] = identity.task_id
     now[0] = 102.0
     runtime = _runtime(
         store,
@@ -1768,22 +1790,24 @@ def test_stop_resumes_persisted_session_before_reading_runtime_history(db: Path,
         expected_cancel_generation=0,
         clock=time.time,
     )
-    stored_id = rpc.add_session(active=False, task_id=identity.task_id)
-    runtime_id = "runtime-session"
-    rpc.states[runtime_id] = rpc.states.pop(stored_id)
-
-    def resume(**kwargs):
-        events.append("resume")
-        return {"session_id": runtime_id}
-
+    # Option B: the stop heads the member's own session directly (no title resume); an inactive
+    # member session with a settled receipt is harvested and the Stop acknowledged.
+    sid = _member_sid()
+    rpc._ensure_state(sid)
+    rpc.states[sid]["active"] = False
+    rpc.states[sid]["task_id"] = identity.task_id
+    rpc.states[sid]["history"] = [
+        {"role": "assistant", "task_id": identity.task_id,
+         "execution_generation": attempt.execution_generation, "status": "settled",
+         "message_id": "reply-stored", "content": "Finished before Stop."}
+    ]
+    events: list[str] = []
     original_history = rpc.history
 
     def history(**kwargs):
         events.append("history")
         return original_history(**kwargs)
 
-    events: list[str] = []
-    rpc.resume = resume
     rpc.history = history
     state.begin_task_cancel(
         store,
@@ -1795,8 +1819,9 @@ def test_stop_resumes_persisted_session_before_reading_runtime_history(db: Path,
 
     cancelled = runtime.cancel(identity, cancel_id="cancel-remapped")
 
-    assert cancelled["status"] == "cancelled"
-    assert events.index("resume") < events.index("history")
+    # The inactive member session's settled receipt is harvested, settling the Stop.
+    assert cancelled["status"] == "settled"
+    assert "history" in events
 
 
 def test_pending_local_approval_is_reported_with_safe_choices(db: Path, store):
@@ -1938,6 +1963,7 @@ def test_profile_turn_lock_covers_resolve_submit_and_terminal_observation(db: Pa
     assert locks.events and all(profile == PROFILE for _event, profile in locks.events)
     assert locks.events.count(("lock-enter", PROFILE)) == locks.events.count(("lock-exit", PROFILE))
     methods = [method for method, _params in rpc.calls]
-    assert methods.index("resolve_exact") < methods.index("submit")
+    # Option B: the turn submits on the member session without a title resolve_exact.
+    assert "submit" in methods
     assert methods.index("submit") < methods.index("complete")
     assert "history" not in methods
