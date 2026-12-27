@@ -490,8 +490,11 @@ def test_queued_task_routes_profile_and_credentials_without_overrides(db: Path, 
     assert submit["profile"] == PROFILE
     assert submit["source"] == ROOM_SESSION_SOURCE
     assert submit["prompt"] == "Use the configured profile credentials."
-    # Option B: the turn submits on the member's own session, not a title-wide canonical one.
-    assert submit["session_id"] == _member_sid()
+    # The turn submits on the member session the transport resolved/created — never a
+    # separately derived id the producer would refuse.
+    assert any(method == "create" for method, _ in rpc.calls)
+    created = rpc.sessions[(PROFILE, room_session_title(ROOM_ID))]["session_id"]
+    assert submit["session_id"] == created
     assert "model" not in submit
     assert "provider" not in submit
     assert state.get_task(store, identity, placement="profile")["result"]["text"] == "Finished once."
@@ -738,10 +741,10 @@ def test_existing_canonical_session_is_resumed_not_duplicated(db: Path, store):
     assert runtime.stop(timeout=5.0)
 
     assert not [call for call in rpc.calls if call[0] == "create"]
-    # Option B: no title-wide canonical resume; the turn submits on the member's own session.
-    assert not [call for call in rpc.calls if call[0] == "resume"]
+    # The existing member session is resumed through the transport, not duplicated.
+    assert [call for call in rpc.calls if call[0] == "resume"]
     submit = next(params for method, params in rpc.calls if method == "submit")
-    assert submit["session_id"] == _member_sid()
+    assert submit["session_id"] == rpc.sessions[(PROFILE, room_session_title(ROOM_ID))]["session_id"]
 
 
 def test_local_crash_recovery_keeps_ambiguous_history_explicit_without_resume(
@@ -1522,9 +1525,8 @@ def test_provisional_stopping_response_does_not_acknowledge_cancellation(db: Pat
         expected_cancel_generation=0,
         clock=time.time,
     )
-    # Option B: the stop heads the member's own session, so seed its state there.
-    sid = _member_sid()
-    rpc._ensure_state(sid)
+    # The stop resolves the member's own session through the transport; seed its state there.
+    sid = rpc.add_session()
     rpc.states[sid]["active"] = True
     rpc.states[sid]["task_id"] = identity.task_id
     rpc.states[sid]["execution_generation"] = attempt.execution_generation
@@ -1684,9 +1686,8 @@ def test_restart_harvests_completion_before_retrying_durable_stop(db: Path, stor
         clock=clock,
     )
     rpc = FakeSessionRPC(auto_complete=False)
-    # Option B: recovery harvests the member's own session, so seed its history there.
-    sid = _member_sid()
-    rpc._ensure_state(sid)
+    # Recovery harvests the member's own session, so seed its history on the resolved session.
+    sid = rpc.add_session()
     rpc.states[sid]["active"] = False
     rpc.states[sid]["task_id"] = identity.task_id
     rpc.states[sid]["history"] = [
@@ -1749,9 +1750,8 @@ def test_restart_acknowledges_inactive_local_stop_without_memory_marker(db: Path
         clock=clock,
     )
     rpc = FakeSessionRPC(auto_complete=False)
-    # Option B: the inactive local stop heads the member's own session.
-    sid = _member_sid()
-    rpc._ensure_state(sid)
+    # The inactive local stop resolves the member's own session through the transport.
+    sid = rpc.add_session()
     rpc.states[sid]["active"] = False
     rpc.states[sid]["task_id"] = identity.task_id
     now[0] = 102.0
@@ -1790,10 +1790,10 @@ def test_stop_resumes_persisted_session_before_reading_runtime_history(db: Path,
         expected_cancel_generation=0,
         clock=time.time,
     )
-    # Option B: the stop heads the member's own session directly (no title resume); an inactive
-    # member session with a settled receipt is harvested and the Stop acknowledged.
-    sid = _member_sid()
-    rpc._ensure_state(sid)
+    # The stop resolves the member's own session through the transport (no title-wide
+    # canonical resume); an inactive member session with a settled receipt is harvested
+    # and the Stop acknowledged.
+    sid = rpc.add_session()
     rpc.states[sid]["active"] = False
     rpc.states[sid]["task_id"] = identity.task_id
     rpc.states[sid]["history"] = [

@@ -591,9 +591,9 @@ class HostedRoomRuntime:
         if transport is None or (peer_only and transport is self.rpc):
             return transport, None, None
         profile = task["payload"]["target_profile"]
-        # Option B: probes, stops and deadline interrupts all head the member's own session,
-        # the same one the turn submitted on.
-        return transport, profile, self._member_turn_session(binding, task, profile)
+        # Option B: probes, stops and deadline interrupts all head the member's own session —
+        # the one the turn resolved through the transport — the same one the turn submitted on.
+        return transport, profile, self._resume_exact(transport, binding.room_id, profile)
 
     @staticmethod
     def _terminal_from_history(
@@ -964,9 +964,14 @@ class HostedRoomRuntime:
                     attempt.lease, lambda lease: self._renew_lease_if_needed(lease, force=True),
                     interval=self.lease_ttl_seconds / 3) as keeper, self.turn_lock(profile):
                 keeper.renew_now()
-                # Option B: the turn runs on the member's own session (room_session_id of
-                # [install, room, member, profile]), not the room's title-wide canonical one.
-                session_id = self._member_turn_session(binding, task, profile)
+                # Option B: the turn runs on the member's own session. Resolve (or create) it
+                # through the transport so the transport binds its ref to the very id the
+                # submit names — a submit that named a different derivation was refused
+                # ``permission_denied`` by the producer's ref check.
+                session = self._resolve_or_create(transport, profile, binding.room_id)
+                if session is None:
+                    raise RoomUnavailableError("member session is unavailable")
+                session_id = _session_id(session)
                 # A submit should fail before admission or return after it; an unexpected
                 # exception at that boundary is ambiguous, never a proven failure.
                 submit_attempted = True

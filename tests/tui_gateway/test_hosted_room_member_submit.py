@@ -95,10 +95,8 @@ def test_driver_submit_settles_through_the_real_in_process_rpc(db: Path, store):
 
 
 def test_driver_submit_runs_on_the_member_session_option_b(db: Path, store):
-    """Option B: the turn submits on the member's own ``room_session_id`` (a real sessions
-    row), not the room's title-wide canonical session, so ``member_session``/``events.since``
-    read the member's trace."""
-    from gateway.session_api import hosted_member_session, room_session_id
+    """The turn submits on the member session the transport resolved and resumed, so
+    ``member_session``/``events.since`` read the very stream the turn ran on."""
     from tests.tui_gateway.test_hosted_room_server_rpc import _server
     from tui_gateway.hosted_room_server_rpc import HostedRoomServerRPC
 
@@ -137,10 +135,13 @@ def test_driver_submit_runs_on_the_member_session_option_b(db: Path, store):
 
     submits = [params for method, params in calls if method == "prompt.submit"]
     assert len(submits) == 1
-    from hermes_cli.install_identity import get_install_id
-    member_identity = [get_install_id() or '', ROOM_ID, "member-ops", PROFILE]
-    expected = room_session_id(member_identity)
-    assert submits[0]["session_id"] == expected
-    # The member session is a real sessions row, so member_session/events.since can read it.
-    assert store.sessions.get(expected) is not None
-    assert hosted_member_session(store, member_identity)[1] == expected
+    # The turn runs on the member session the transport resolved and resumed — the fake's
+    # session.resume hands back "runtime" — never a separately derived id the producer
+    # would refuse with permission_denied.
+    assert submits[0]["session_id"] == "runtime"
+    assert any(method == "session.list" for method, _ in calls)
+    assert any(method == "session.resume" for method, _ in calls)
+    # The recorded member session is the one the turn actually ran on, so groups.member_session
+    # and events.since read the very stream the trace panel renders.
+    from tui_gateway.hosted_room_member_activity import member_session
+    assert member_session(ROOM_ID, "member-ops") == "runtime"
