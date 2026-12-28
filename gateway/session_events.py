@@ -177,6 +177,11 @@ class SessionEvents:
             self.sequence = frame['params']['seq']
             if event_type not in event_replay.STREAMING_EVENT_TYPES:
                 self.durable_sequence = self.sequence
+            # The WS replay RPC keys rings by the wire session id, while authority peers read the
+            # private key; stamp a second copy under the public id so a reconnecting viewer of a
+            # member session finds its frames there too.
+            if session_id != self._key:
+                event_replay._stamp_event(frame, replay_key=session_id)
 
             def overflow(transport):
                 # The peer's socket is healthy; only its event subscription ended. Same

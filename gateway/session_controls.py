@@ -1101,16 +1101,47 @@ class AuthorityConnection:
             from tui_gateway import event_replay as er
             stream = member_authority.sessions[ref.session_id].event_stream
             frames = er.events_since(stream._key, sequence)
-            return {"events": frames, "latest_seq": er.latest_seq(stream._key),
+            latest = er.latest_seq(stream._key)
+            return {"events": frames, "latest_seq": latest, "last_sequence": latest,
                     "truncated": er.is_truncated(stream._key, sequence),
-                    "count": len(frames), "epoch": stream._key, "open_requests": []}
+                    "count": len(frames), "epoch": stream._key, "replay_epoch": stream._key,
+                    "snapshot_required": False, "open_requests": []}
         sequence = params.get('last_sequence', params.get('last_seen', 0))
         epoch = params.get('replay_epoch')
         if type(sequence) is not int or sequence < 0 or (epoch is not None and not isinstance(epoch, str)):
             raise AuthorityRefusal('invalid_params')
+        # A profile-scoped read of a hosted member's session resolves on this authority but the
+        # frames live on the member profile's ring; serve them from there.
+        from gateway.session_authorities import authority_for_home as _afh
+        if params.get('profile'):
+            service = getattr(self.authority, 'hosted_room_service', None)
+            home = (service.profile_homes().get(params['profile']) if service else None) or str(
+                Path(self.authority.profile_id) / 'profiles' / params['profile'])
+            member_authority = _afh(self.authority.runner, home)
+            if member_authority is not None and ref.session_id in member_authority.sessions:
+                from tui_gateway import event_replay as _er
+                stream = member_authority.sessions[ref.session_id].event_stream
+                frames = _er.events_since(stream._key, sequence)
+                latest = _er.latest_seq(stream._key)
+                return {"events": frames, "latest_seq": latest, "last_sequence": latest,
+                        "truncated": _er.is_truncated(stream._key, sequence),
+                        "count": len(frames), "epoch": stream._key, "replay_epoch": stream._key,
+                        "snapshot_required": False, "open_requests": []}
         from gateway.session_server_requests import open_requests
         stream = self.authority.sessions[ref.session_id].event_stream
         replay = stream.since(epoch, sequence)
+        # A viewer resuming mid-stream never held this epoch, so ``since`` asks for a snapshot;
+        # the ring still holds the frames they missed, so serve them instead of an empty snapshot.
+        # An emptied ring (session ended) keeps the snapshot answer — there is nothing to serve.
+        if sequence > 0 and (replay['snapshot_required'] or not replay['events']):
+            from tui_gateway import event_replay as er
+            frames = er.events_since(stream._key, sequence)
+            if frames:
+                latest = er.latest_seq(stream._key)
+                return {"events": frames, "latest_seq": latest, "last_sequence": latest,
+                        "truncated": er.is_truncated(stream._key, sequence),
+                        "count": len(frames), "epoch": stream._key, "replay_epoch": stream._key,
+                        "snapshot_required": False, "open_requests": []}
         # A read by a viewer holding the session (clarify recovery), or one this connection itself
         # detached (a backgrounded tab's probe), is no reconnect: its next resume is a real open. A
         # read from a connection that never held it cannot be told from a reconnect's, and counts as one.

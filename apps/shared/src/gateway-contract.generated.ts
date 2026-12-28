@@ -1898,6 +1898,14 @@ export interface RoomAuthority {
   gateway_id: string
   epoch: number
 }
+export interface GroupsMemberSessionParams {
+  profile?: string | null
+  room_id: string
+  member_id: string
+}
+export interface GroupsMemberSessionResult {
+  session_id: string
+}
 export interface GroupsDisbandParams {
   profile?: string | null
   room_id: string
@@ -1917,6 +1925,7 @@ export interface GroupsStopParams {
   profile?: string | null
   room_id: string
   cancel_id?: string | null
+  member_id?: string | null
 }
 export interface GroupsStopResult {
   cancelled: number
@@ -7268,6 +7277,8 @@ export interface RpcMethods {
   'groups.list_all': { params: GroupsListParams; result: GroupsListAllResult }
   /** A monotonic room-log delta after since_seq, bounded by count and page bytes. */
   'groups.log': { params: GroupsLogParams; result: GroupsLogResult }
+  /** Resolve a hosted room member's canonical hidden session id for live-trace reuse. */
+  'groups.member_session': { params: GroupsMemberSessionParams; result: GroupsMemberSessionResult }
   /** Replace the local roster of an idle hosted room while preserving the room and its history. */
   'groups.members.update': { params: GroupsMembersUpdateParams; result: GroupsRenameResult }
   /** Mint one target-issued room/profile grant for a prospective room home. */
@@ -7746,6 +7757,7 @@ export const RPC_METHODS = [
   'groups.list',
   'groups.list_all',
   'groups.log',
+  'groups.member_session',
   'groups.members.update',
   'groups.peer.invite',
   'groups.peer.register',

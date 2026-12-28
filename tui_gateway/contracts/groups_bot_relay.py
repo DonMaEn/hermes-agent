@@ -405,6 +405,8 @@ method("groups.disband", params=GroupsDisbandParams, result=GroupsDisbandResult,
 
 class GroupsStopParams(RoomParams):
     cancel_id: str | None = None
+    #: Narrows the cancel to one member's tasks; absent or null stops the whole room.
+    member_id: str | None = None
 
 
 class GroupsStopResult(Result):

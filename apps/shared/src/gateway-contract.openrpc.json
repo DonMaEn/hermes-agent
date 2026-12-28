@@ -1357,6 +1357,24 @@
       }
     },
     {
+      "name": "groups.member_session",
+      "summary": "Resolve a hosted room member's canonical hidden session id for live-trace reuse.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/GroupsMemberSessionParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GroupsMemberSessionResult"
+        }
+      }
+    },
+    {
       "name": "groups.members.update",
       "summary": "Replace the local roster of an idle hosted room while preserving the room and its history.",
       "params": [
@@ -23047,6 +23065,51 @@
         "title": "GroupsLogResult",
         "type": "object"
       },
+      "GroupsMemberSessionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "room_id": {
+            "title": "Room Id",
+            "type": "string"
+          },
+          "member_id": {
+            "title": "Member Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "room_id",
+          "member_id"
+        ],
+        "title": "GroupsMemberSessionParams",
+        "type": "object"
+      },
+      "GroupsMemberSessionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "GroupsMemberSessionResult",
+        "type": "object"
+      },
       "GroupsMembersUpdateParams": {
         "additionalProperties": false,
         "properties": {
@@ -23952,6 +24015,18 @@
             ],
             "default": null,
             "title": "Cancel Id"
+          },
+          "member_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Member Id"
           }
         },
         "required": [
